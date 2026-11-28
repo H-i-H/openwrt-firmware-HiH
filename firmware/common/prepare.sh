@@ -18,3 +18,16 @@ test -s feeds/packages/utils/ttyd/patches/ttyd-libuv-loop.patch
 sed -i 's/dynlink=uloop/dynlink=uloop,dynlink=luci.7dollar/' feeds/luci/luci.mk
 grep -q 'dynlink=luci.7dollar' feeds/luci/luci.mk || {
     echo "luci.mk 兼容修复未生效" >&2; exit 1; }
+
+# 共享设备定制：LAN 网段/时区/NTP/镜像命名/品牌显示
+sed -i 's/192.168.1.1/192.168.8.1/g' package/base-files/files/bin/config_generate
+sed -i "s/'UTC'/'CST-8'/g" package/base-files/files/bin/config_generate
+sed -i "/'CST-8'/a \\\t\tset system.@system[-1].zonename='Asia/Shanghai'" package/base-files/files/bin/config_generate
+sed -i "s/0.openwrt.pool.ntp.org/ntp.aliyun.com/" package/base-files/files/bin/config_generate
+sed -i "s/1.openwrt.pool.ntp.org/time.asia.apple.com/" package/base-files/files/bin/config_generate
+sed -i "s/2.openwrt.pool.ntp.org/ntp.tencent.com/" package/base-files/files/bin/config_generate
+sed -i "s/3.openwrt.pool.ntp.org/cn.ntp.org.cn/" package/base-files/files/bin/config_generate
+sed -i 's/IMG_PREFIX:=$(VERSION_DIST_SANITIZED)/IMG_PREFIX:=$(shell date +%Y%m%d)-HiH-$(VERSION_DIST_SANITIZED)/' include/image.mk
+sed -i "s|^DISTRIB_DESCRIPTION='%D %V %C'$|DISTRIB_DESCRIPTION='%D %V %C (H-i-H build $(TZ=UTC-8 date +%Y.%m.%d))'|" package/base-files/files/etc/openwrt_release
+grep -q 'H-i-H build' package/base-files/files/etc/openwrt_release || {
+    echo "品牌显示修复未生效" >&2; exit 1; }

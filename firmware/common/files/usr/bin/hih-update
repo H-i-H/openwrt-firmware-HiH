@@ -1,16 +1,23 @@
 #!/bin/sh
 # HiH 固件更新：只从 H-i-H/openwrt-firmware-HiH 的正式版更新
-# 用法: hih-update          检查并确认后更新
-#       hih-update check    只检查不安装
+# 版本判定用构建指纹 fp（/usr/share/hih/build-info），与发布日期无关
 REPO="H-i-H/openwrt-firmware-HiH"
 DEV="@DEVICE@"
-CUR=$(. /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION")
-echo "当前: $CUR"
+getfp() { tr ' ' '\n' | sed -n 's/^fp=//p' | head -n1; }
+CUR_FP=$(getfp < /usr/share/hih/build-info 2>/dev/null)
+echo "当前构建指纹: ${CUR_FP:-未记录}"
 JSON=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest") || { echo 无法获取更新信息; exit 1; }
 TAG=$(echo "$JSON" | jsonfilter -e '@.tag_name')
 echo "最新正式版: $TAG"
-CURD=$(echo "$CUR" | grep -oE '20[0-9]{2}\.[0-9]{2}\.[0-9]{2}' | head -1)
-[ "$CURD" = "$TAG" ] && { echo 已是最新; exit 0; }
+BI=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-build-info$" || true)
+if [ -n "$BI" ]; then
+  curl -fsSL -o /tmp/hih-new-info "https://github.com/$REPO/releases/download/$TAG/$BI" || true
+  NEW_FP=$(getfp < /tmp/hih-new-info 2>/dev/null)
+  if [ -n "$CUR_FP" ] && [ "$CUR_FP" = "$NEW_FP" ]; then
+    echo "已是最新（构建指纹 $CUR_FP）"
+    exit 0
+  fi
+fi
 IMG=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-.*@IMG_PATTERN@$")
 SUM=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-sha256sums$")
 [ -n "$IMG" ] && [ -n "$SUM" ] || { echo 发布里没有本设备固件; exit 1; }

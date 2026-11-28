@@ -101,7 +101,7 @@ jobs:
         if: env.SKIP_BUILD == 'false'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget curl zstd jq python3-pyelftools cmake libelf-dev
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget curl zstd jq python3-pyelftools cmake libelf-dev qemu-utils
 
       - name: 恢复下载缓存
         if: env.SKIP_BUILD == 'false'
@@ -125,6 +125,7 @@ jobs:
         if: env.SKIP_BUILD == 'false'
         env:
           DEV: ${{ matrix.device }}
+          FP: ${{ matrix.fp }}
         run: |
           cd /mnt/owrt
           cp "$GITHUB_WORKSPACE/firmware/feeds.conf.default" feeds.conf.default
@@ -137,6 +138,8 @@ jobs:
           if [ -d "$GITHUB_WORKSPACE/firmware/$DEV/files" ]; then
             cp -r "$GITHUB_WORKSPACE/firmware/$DEV/files/." files/
           fi
+          mkdir -p files/usr/share/hih
+          printf 'device=%s fp=%s built=%s openwrt=%s\n' "$DEV" "$FP" "$(TZ=UTC-8 date +%F)" "$OPENWRT_COMMIT" > files/usr/share/hih/build-info
           if [ -f files/usr/bin/hih-update ]; then
             PAT=$(cat "$GITHUB_WORKSPACE/firmware/$DEV/image-pattern")
             sed -i "s|@DEVICE@|$DEV|" files/usr/bin/hih-update
@@ -152,7 +155,12 @@ jobs:
                 if ! grep -q "^$s=y" .config; then echo "关键配置丢失: $s"; exit 1; fi
               fi
             done < "$GITHUB_WORKSPACE/firmware/$DEV/key-configs"
-            echo 关键配置检查通过
+            while read -r s; do
+              if [ -n "$s" ]; then
+                if ! grep -qxF "$s" .config; then echo "配置行未落地: $s"; exit 1; fi
+              fi
+            done < "$GITHUB_WORKSPACE/firmware/$DEV/config.head"
+            echo 检查通过（关键配置与配置行）
           fi
           for i in 1 2 3; do
             if make download -j"$(nproc)" V=s; then break; fi
@@ -195,11 +203,16 @@ jobs:
           mkdir -p out
           find /mnt/owrt/bin/targets -name '*.img.gz' -exec cp -t out/ {} +
           find /mnt/owrt/bin/targets -name '*.iso' -exec cp -t out/ {} +
-          find /mnt/owrt/bin/targets -name '*.vhd' -exec cp -t out/ {} +
+          find /mnt/owrt/bin/targets -name '*.vhdx' -exec cp -t out/ {} +
           find /mnt/owrt/bin/targets -name '*.vdi' -exec cp -t out/ {} +
           find /mnt/owrt/bin/targets -name '*.vmdk' -exec cp -t out/ {} +
           find /mnt/owrt/bin/targets -name '*.manifest' -exec cp -t out/ {} +
           cd out
+          for f in *.vhdx; do
+            if [ -e "$f" ]; then
+              qemu-img convert -O vpc "$f" "${f%.vhdx}.vhd" || echo "VHD 转换失败（VHDX 保留）"
+            fi
+          done
           n=$(ls | wc -l)
           if [ "$n" = 0 ]; then echo "没有产出任何镜像"; exit 1; fi
           for f in *; do mv "$f" "HiH-$DEV-$f"; done
