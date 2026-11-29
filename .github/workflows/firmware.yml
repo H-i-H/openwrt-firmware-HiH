@@ -93,12 +93,18 @@ jobs:
       - uses: actions/checkout@v4
         if: env.SKIP_BUILD == 'false'
 
-      - name: 迁移工作目录到 /mnt
+      - name: 准备构建目录
         if: env.SKIP_BUILD == 'false'
         run: |
+          echo "=== 磁盘与 inode（清理前） ==="
+          df -h / 2>/dev/null || df -h
+          df -i / 2>/dev/null || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup             /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/gradle /usr/share/sbt             /usr/local/lib/jvm /usr/share/swift /usr/local/share/powershell /opt/microsoft             /usr/local/graalvm 2>/dev/null || true
+          sudo docker system prune -af 2>/dev/null || true
+          echo "=== 磁盘与 inode（清理后） ==="
+          df -h / 2>/dev/null || df -h
+          df -i / 2>/dev/null || true
           sudo mkdir -p /home/runner/owrt && sudo chown "$USER" /home/runner/owrt
-          echo "=== 磁盘空间 ==="
-          df -h / /home/runner /mnt 2>/dev/null || df -h
 
       - name: 编译依赖
         if: env.SKIP_BUILD == 'false'
@@ -212,11 +218,6 @@ jobs:
           find /home/runner/owrt/bin/targets -name '*.vmdk' -exec cp -t out/ {} +
           find /home/runner/owrt/bin/targets -name '*.manifest' -exec cp -t out/ {} +
           cd out
-          for f in *.vhdx; do
-            if [ -e "$f" ]; then
-              qemu-img convert -O vpc "$f" "${f%.vhdx}.vhd" || echo "VHD 转换失败（VHDX 保留）"
-            fi
-          done
           n=$(ls | wc -l)
           if [ "$n" = 0 ]; then echo "没有产出任何镜像"; exit 1; fi
           for f in *; do mv "$f" "HiH-$DEV-$f"; done
@@ -228,6 +229,13 @@ jobs:
         with:
           name: fw-${{ matrix.device }}-${{ matrix.fp }}
           path: out/
+
+      - name: 构建结束诊断（磁盘/inode/空间大户）
+        if: always()
+        run: |
+          df -h / 2>/dev/null || df -h
+          df -i / 2>/dev/null || true
+          du -sh /home/runner/owrt/* 2>/dev/null | sort -h | tail -8 || true
 
       - name: 保存下载缓存（失败也存）
         if: always() && env.SKIP_BUILD == 'false'

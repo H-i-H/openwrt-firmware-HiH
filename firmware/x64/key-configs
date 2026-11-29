@@ -6,3 +6,4 @@ CONFIG_PACKAGE_kmod-e1000e
 CONFIG_PACKAGE_kmod-igb
 CONFIG_PACKAGE_kmod-nvme
 CONFIG_PACKAGE_kmod-ata-ahci
+CONFIG_LUCI_LANG_zh_Hans
