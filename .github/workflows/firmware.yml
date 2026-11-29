@@ -95,7 +95,10 @@ jobs:
 
       - name: 迁移工作目录到 /mnt
         if: env.SKIP_BUILD == 'false'
-        run: sudo mkdir -p /mnt/owrt && sudo chown "$USER" /mnt/owrt
+        run: |
+          sudo mkdir -p /home/runner/owrt && sudo chown "$USER" /home/runner/owrt
+          echo "=== 磁盘空间 ==="
+          df -h / /home/runner /mnt 2>/dev/null || df -h
 
       - name: 编译依赖
         if: env.SKIP_BUILD == 'false'
@@ -107,7 +110,7 @@ jobs:
         if: env.SKIP_BUILD == 'false'
         uses: actions/cache/restore@v4
         with:
-          path: /mnt/owrt/dl
+          path: /home/runner/owrt/dl
           key: fw-dl-${{ matrix.device }}-${{ env.OPENWRT_COMMIT }}-${{ github.run_id }}
           restore-keys: |
             fw-dl-${{ matrix.device }}-${{ env.OPENWRT_COMMIT }}-
@@ -116,10 +119,10 @@ jobs:
       - name: 取 OpenWrt 源码
         if: env.SKIP_BUILD == 'false'
         run: |
-          git init /mnt/owrt
-          git -C /mnt/owrt remote add origin https://github.com/openwrt/openwrt.git
-          for i in 1 2 3; do if git -C /mnt/owrt fetch --depth 1 origin $OPENWRT_COMMIT; then break; fi; sleep 15; done
-          git -C /mnt/owrt checkout FETCH_HEAD
+          git init /home/runner/owrt
+          git -C /home/runner/owrt remote add origin https://github.com/openwrt/openwrt.git
+          for i in 1 2 3; do if git -C /home/runner/owrt fetch --depth 1 origin $OPENWRT_COMMIT; then break; fi; sleep 15; done
+          git -C /home/runner/owrt checkout FETCH_HEAD
 
       - name: 配置 feed 与设备定制
         if: env.SKIP_BUILD == 'false'
@@ -127,7 +130,7 @@ jobs:
           DEV: ${{ matrix.device }}
           FP: ${{ matrix.fp }}
         run: |
-          cd /mnt/owrt
+          cd /home/runner/owrt
           cp "$GITHUB_WORKSPACE/firmware/feeds.conf.default" feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
@@ -167,13 +170,14 @@ jobs:
             if [ "$i" = 3 ]; then echo 下载三连失败; exit 1; fi
             sleep 10
           done
+          du -sh /home/runner/owrt/dl 2>/dev/null || true
 
       - name: 安装 Rust 工具链（honk/eBPF 依赖）
         if: env.SKIP_BUILD == 'false'
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           source "$HOME/.cargo/env"
-          cd /mnt/owrt
+          cd /home/runner/owrt
           STABLE=$(grep -oP '^channel\s*=\s*"\K[^"]+' feeds/HiH/honk/src/rust-toolchain.toml 2>/dev/null || echo stable)
           NIGHTLY=$(grep -oP '^channel\s*=\s*"\K[^"]+' feeds/HiH/honk/src/crates/honk-ebpf/rust-toolchain.toml)
           if grep -q '^CONFIG_x86_64=y' .config; then
@@ -190,7 +194,7 @@ jobs:
       - name: 编译
         if: env.SKIP_BUILD == 'false'
         run: |
-          cd /mnt/owrt
+          cd /home/runner/owrt
           export PATH="$HOME/.cargo/bin:$PATH"
           make -j"$(nproc)" || make -j1 V=s
 
@@ -201,12 +205,12 @@ jobs:
           FP: ${{ matrix.fp }}
         run: |
           mkdir -p out
-          find /mnt/owrt/bin/targets -name '*.img.gz' -exec cp -t out/ {} +
-          find /mnt/owrt/bin/targets -name '*.iso' -exec cp -t out/ {} +
-          find /mnt/owrt/bin/targets -name '*.vhdx' -exec cp -t out/ {} +
-          find /mnt/owrt/bin/targets -name '*.vdi' -exec cp -t out/ {} +
-          find /mnt/owrt/bin/targets -name '*.vmdk' -exec cp -t out/ {} +
-          find /mnt/owrt/bin/targets -name '*.manifest' -exec cp -t out/ {} +
+          find /home/runner/owrt/bin/targets -name '*.img.gz' -exec cp -t out/ {} +
+          find /home/runner/owrt/bin/targets -name '*.iso' -exec cp -t out/ {} +
+          find /home/runner/owrt/bin/targets -name '*.vhdx' -exec cp -t out/ {} +
+          find /home/runner/owrt/bin/targets -name '*.vdi' -exec cp -t out/ {} +
+          find /home/runner/owrt/bin/targets -name '*.vmdk' -exec cp -t out/ {} +
+          find /home/runner/owrt/bin/targets -name '*.manifest' -exec cp -t out/ {} +
           cd out
           for f in *.vhdx; do
             if [ -e "$f" ]; then
@@ -229,7 +233,7 @@ jobs:
         if: always() && env.SKIP_BUILD == 'false'
         uses: actions/cache/save@v4
         with:
-          path: /mnt/owrt/dl
+          path: /home/runner/owrt/dl
           key: fw-dl-${{ matrix.device }}-${{ env.OPENWRT_COMMIT }}-${{ github.run_id }}
 
   release:
