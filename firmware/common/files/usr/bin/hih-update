@@ -6,8 +6,9 @@ DEV="@DEVICE@"
 getfp() { tr ' ' '\n' | sed -n 's/^fp=//p' | head -n1; }
 CUR_FP=$(getfp < /usr/share/hih/build-info 2>/dev/null)
 echo "当前构建指纹: ${CUR_FP:-未记录}"
-JSON=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest") || { echo 无法获取更新信息; exit 1; }
-TAG=$(echo "$JSON" | jsonfilter -e '@.tag_name')
+# 从 Release 资产读版本（latest/download 不走 API，无限速）
+JSON=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/version.json") || { echo 无法获取更新信息; exit 1; }
+TAG=$(echo "$JSON" | jsonfilter -e '@.version')
 echo "最新正式版: $TAG"
 BI=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-build-info$" || true)
 if [ -n "$BI" ]; then
