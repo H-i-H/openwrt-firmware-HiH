@@ -1,0 +1,51 @@
+#!/bin/sh
+# mount_root(80) 之前扩 f2fs：自动检测，幂等（已扩则秒跳过）
+
+pr_resize_overlay() {
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+
+    # 1. 找 squashfs root 设备
+    local rootdev
+    rootdev=$(awk '$2=="/"{print $1; exit}' /proc/mounts)
+    if [ -z "$rootdev" ] || [ "$rootdev" = "/dev/root" ]; then
+        for p in /dev/mmcblk*p2 /dev/nvme*p2 /dev/sd*2 /dev/vd*2; do
+            [ -b "$p" ] && rootdev="$p" && break
+        done
+    fi
+    [ -b "$rootdev" ] || return 0
+
+    # 2. 确认是 squashfs
+    [ "$(dd if="$rootdev" bs=1 count=4 2>/dev/null)" = "hsqs" ] || return 0
+
+    # 3. 读 squashfs 实际大小（superblock offset 40, 8字节 LE）
+    local lo hi sqsize
+    lo=$(od -An -v -tu4 -j 40 -N 4 "$rootdev" 2>/dev/null | tr -d ' ')
+    hi=$(od -An -v -tu4 -j 44 -N 4 "$rootdev" 2>/dev/null | tr -d ' ')
+    sqsize=$((hi * 4294967296 + lo))
+    [ "$sqsize" -gt 1000 ] 2>/dev/null || return 0
+
+    # 4. f2fs 起点 = squashfs 末尾（4KB 对齐）
+    local offset=$(( (sqsize + 4095) / 4096 * 4096 ))
+
+    # 5. 临时 loop（f2fs 未挂载 = 干净状态）
+    local temp
+    temp=$(losetup -f --show -o "$offset" "$rootdev" 2>/dev/null) || return 0
+
+    # 6. 检测 FS 并扩容
+    local magic
+    magic=$(od -An -v -tu4 -j 1024 -N 4 "$temp" 2>/dev/null | tr -d ' ')
+    if [ "$magic" = "4087755856" ]; then
+        # f2fs
+        resize.f2fs "$temp" 2>/dev/null || {
+            fsck.f2fs -a "$temp" 2>/dev/null
+            resize.f2fs "$temp" 2>/dev/null
+        }
+    else
+        # ext2/3/4
+        resize2fs "$temp" 2>/dev/null
+    fi
+
+    losetup -d "$temp" 2>/dev/null
+}
+
+pr_resize_overlay > /tmp/resize-overlay.log 2>&1
