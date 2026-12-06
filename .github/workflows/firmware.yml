@@ -204,7 +204,7 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           make -j"$(nproc)" || make -j1 V=s
 
-      - name: 收集产物（带设备短名与构建信息）
+      - name: 收集产物（镜像保持原名，元数据带设备前缀）
         if: env.SKIP_BUILD == 'false'
         env:
           DEV: ${{ matrix.device }}
@@ -220,7 +220,6 @@ jobs:
           cd out
           n=$(ls | wc -l)
           if [ "$n" = 0 ]; then echo "没有产出任何镜像"; exit 1; fi
-          for f in *; do mv "$f" "HiH-$DEV-$f"; done
           printf 'device=%s fp=%s built=%s openwrt=%s\n' "$DEV" "$FP" "$(TZ=UTC-8 date +%F)" "$OPENWRT_COMMIT" > "HiH-$DEV-build-info"
           ls | grep -v 'sha256sums$' | xargs sha256sum > "HiH-$DEV-sha256sums"
 
@@ -310,7 +309,19 @@ jobs:
           else
             gh release create "$TAG" --prerelease --title "固件 $TAG" --notes "自动构建 · OpenWrt 源码版本 ${OPENWRT_COMMIT}"
           fi
-          echo "{\"version\":\"$TAG\",\"date\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > dist/version.json
+          FIRST=1
+          printf '{"version":"%s","date":"%s","files":[' "$TAG" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json
+          for dd in dist/*/; do
+            dv=$(basename "$dd")
+            for ff in "$dd"*; do
+              bf=$(basename "$ff")
+              [ "$bf" = "version.json" ] && continue
+              [ $FIRST -eq 0 ] && printf ',' >> dist/version.json
+              printf '"%s|%s"' "$dv" "$bf" >> dist/version.json
+              FIRST=0
+            done
+          done
+          printf ']}' >> dist/version.json
           find dist -type f -print0 | xargs -0 -I{} gh release upload "$TAG" {} --clobber
           gh api "repos/${GH_REPO}/releases/tags/$TAG" --jq '.assets[].name' > /tmp/assets.txt
           cat /tmp/assets.txt

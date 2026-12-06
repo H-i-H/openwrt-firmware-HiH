@@ -1,37 +1,46 @@
 #!/bin/sh
-# HiH 固件更新：只从 H-i-H/openwrt-firmware-HiH 的正式版更新
+# HiH 固件更新：从 GitHub Release 的 version.json 读版本（不走 API，无限速）
 # 版本判定用构建指纹 fp（/usr/share/hih/build-info），与发布日期无关
 REPO="H-i-H/openwrt-firmware-HiH"
 DEV="@DEVICE@"
 getfp() { tr ' ' '\n' | sed -n 's/^fp=//p' | head -n1; }
 CUR_FP=$(getfp < /usr/share/hih/build-info 2>/dev/null)
 echo "当前构建指纹: ${CUR_FP:-未记录}"
-# 从 Release 资产读版本（latest/download 不走 API，无限速）
-JSON=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/version.json") || { echo 无法获取更新信息; exit 1; }
+
+# 从 latest Release 的 version.json 获取版本（静态 URL，不走 API）
+JSON=$(curl -fsSL "https://github.com/$REPO/releases/latest/download/version.json") || { echo "无法获取更新信息"; exit 1; }
 TAG=$(echo "$JSON" | jsonfilter -e '@.version')
 echo "最新正式版: $TAG"
-BI=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-build-info$" || true)
+
+# 解析文件列表（格式: "设备|文件名"）
+FILES=$(echo "$JSON" | jsonfilter -e '@.files[*]')
+
+# 比较构建指纹
+BI=$(echo "$FILES" | grep "^$DEV|" | grep 'build-info$' | sed 's/^[^|]*|//')
 if [ -n "$BI" ]; then
-  curl -fsSL -o /tmp/hih-new-info "https://github.com/$REPO/releases/download/$TAG/$BI" || true
+  curl -fsSL -o /tmp/hih-new-info "https://github.com/$REPO/releases/latest/download/$BI" || true
   NEW_FP=$(getfp < /tmp/hih-new-info 2>/dev/null)
   if [ -n "$CUR_FP" ] && [ "$CUR_FP" = "$NEW_FP" ]; then
     echo "已是最新（构建指纹 $CUR_FP）"
     exit 0
   fi
 fi
-IMG=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-.*@IMG_PATTERN@$")
-SUM=$(echo "$JSON" | jsonfilter -e '@.assets[*].name' | grep "^HiH-$DEV-sha256sums$")
-[ -n "$IMG" ] && [ -n "$SUM" ] || { echo 发布里没有本设备固件; exit 1; }
+
+# 找镜像和校验和
+IMG=$(echo "$FILES" | grep "^$DEV|" | grep '@IMG_PATTERN@$' | sed 's/^[^|]*|//')
+SUM=$(echo "$FILES" | grep "^$DEV|" | grep 'sha256sums$' | sed 's/^[^|]*|//')
+[ -n "$IMG" ] && [ -n "$SUM" ] || { echo "发布里没有本设备固件"; exit 1; }
 echo "可更新到: $IMG"
 [ "$1" = check ] && exit 0
+
 echo -n "确认刷机? [y/N] "
 read -r A
-[ "$A" = y ] || { echo 已取消; exit 0; }
+[ "$A" = y ] || { echo "已取消"; exit 0; }
 cd /tmp
-curl -fsSL -o "$IMG" "https://github.com/$REPO/releases/download/$TAG/$IMG"
-curl -fsSL -o "$SUM" "https://github.com/$REPO/releases/download/$TAG/$SUM"
+curl -fsSL -o "$IMG" "https://github.com/$REPO/releases/latest/download/$IMG"
+curl -fsSL -o "$SUM" "https://github.com/$REPO/releases/latest/download/$SUM" || true
 EXPECT=$(grep -F " $IMG" "$SUM" | awk '{print $1}')
 ACTUAL=$(sha256sum "$IMG" | awk '{print $1}')
-[ -n "$EXPECT" ] && [ "$EXPECT" = "$ACTUAL" ] || { echo 校验失败，中止; exit 1; }
-echo 校验通过，开始刷机（保留配置），重启后生效
+[ -n "$EXPECT" ] && [ "$EXPECT" = "$ACTUAL" ] || { echo "校验失败，中止"; exit 1; }
+echo "校验通过，开始刷机（保留配置），重启后生效"
 sysupgrade "$IMG"
