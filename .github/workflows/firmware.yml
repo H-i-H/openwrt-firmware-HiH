@@ -311,7 +311,7 @@ jobs:
             gh release create "$TAG" --prerelease --title "固件 $TAG" --notes "自动构建 · OpenWrt 源码版本 ${OPENWRT_COMMIT}"
           fi
           echo "{\"version\":\"$TAG\",\"date\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" > dist/version.json
-find dist -type f -print0 | xargs -0 -I{} gh release upload "$TAG" {} --clobber
+          find dist -type f -print0 | xargs -0 -I{} gh release upload "$TAG" {} --clobber
           gh api "repos/${GH_REPO}/releases/tags/$TAG" --jq '.assets[].name' > /tmp/assets.txt
           cat /tmp/assets.txt
           while read -r DEV FP; do
