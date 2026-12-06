@@ -1,79 +1,54 @@
 #!/bin/sh
-# 45_expand_rootfs: 在 overlay 挂载前将 rootfs 扩到磁盘 80%
-# 45_ 前缀 = 在 mount_root(60_) 之前执行
-# f2fs 只能在未挂载时安全 resize，ext4 也一样可以
-# 幂等：重复运行无副作用，最多 2 次启动完成全部扩容
+# 挂载前扩容：对未挂载的分区做 resize（f2fs 和 ext4 都试）
+# 幂等：扩不了就静默跳过，不影响启动
 
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
 
-echo "expand-rootfs: start"
+for ROOTFS_PART in /dev/mmcblk1p2 /dev/mmcblk0p2 /dev/sda2 /dev/nvme0n1p2 /dev/vda2; do
+    [ -b "$ROOTFS_PART" ] || continue
 
-# 找 rootfs 分区
-ROOTFS_PART=""
-for p in /dev/mmcblk1p2 /dev/mmcblk0p2 /dev/sda2 /dev/nvme0n1p2 /dev/vda2; do
-    [ -b "$p" ] && ROOTFS_PART="$p" && break
+    case "$ROOTFS_PART" in
+        /dev/mmcblk*p*)    DISK="${ROOTFS_PART%p*}";  PART="${ROOTFS_PART##*p}" ;;
+        /dev/nvme*p*)      DISK="${ROOTFS_PART%p*}";  PART="${ROOTFS_PART##*p}" ;;
+        /dev/sd*|/dev/vd*) DISK="${ROOTFS_PART%[0-9]*}"; PART="${ROOTFS_PART##*[!0-9]}" ;;
+        *) continue ;;
+    esac
+
+    B=$(basename "$DISK"); P=$(basename "$ROOTFS_PART")
+    TOTAL=$(cat /sys/block/$B/size 2>/dev/null)
+    START=$(cat /sys/block/$B/$P/start 2>/dev/null)
+    PSIZE=$(cat /sys/block/$B/$P/size 2>/dev/null)
+    [ -z "$TOTAL" ] || [ -z "$PSIZE" ] && continue
+    NEED=$((TOTAL * 80 / 100 - START))
+
+    echo "45_expand: $ROOTFS_PART total=$TOTAL psize=$PSIZE need=$NEED"
+
+    if [ "$NEED" -gt "$PSIZE" ]; then
+        echo "45_expand: 扩分区 $PSIZE -> $NEED"
+        echo ",$NEED" | sfdisk -N "$PART" -q --no-reread "$DISK" 2>/dev/null
+        partx --update --nr "$PART" "$DISK" 2>/dev/null
+        blockdev --rereadpt "$DISK" 2>/dev/null
+    fi
+
+    for lp in /dev/loop0 /dev/loop1; do
+        [ -b "$lp" ] && losetup -c "$lp" 2>/dev/null
+    done
+
+    FSTYPE=$(blkid -s TYPE -o value "$ROOTFS_PART" 2>/dev/null)
+    if [ -z "$FSTYPE" ]; then
+        M=$(dd if="$ROOTFS_PART" bs=1 skip=1024 count=4 2>/dev/null | od -A n -t x1 | tr -d ' \n')
+        [ "$M" = "1020f5f2" ] && FSTYPE="f2fs"
+    fi
+    if [ -z "$FSTYPE" ]; then
+        M=$(dd if="$ROOTFS_PART" bs=1 skip=1080 count=2 2>/dev/null | od -A n -t x1 | tr -d ' \n')
+        [ "$M" = "ef53" ] && FSTYPE="ext4"
+    fi
+
+    echo "45_expand: fstype=$FSTYPE"
+    case "$FSTYPE" in
+        f2fs)      resize.f2fs "$ROOTFS_PART" 2>&1 | tail -3 ;;
+        ext4|ext3|ext2) resize2fs "$ROOTFS_PART" 2>&1 | tail -3 ;;
+    esac
 done
 
-[ -z "$ROOTFS_PART" ] && { echo "expand-rootfs: 未找到 rootfs 分区"; exit 0; }
-echo "expand-rootfs: rootfs=$ROOTFS_PART"
-
-# 检测文件系统类型（preinit 中 blkid 可能不存在，用魔数兜底）
-FSTYPE=$(blkid -s TYPE -o value "$ROOTFS_PART" 2>/dev/null)
-if [ -z "$FSTYPE" ]; then
-    # f2fs 魔数: 0xF2F52010 @ 偏移 0x400
-    M=$(dd if="$ROOTFS_PART" bs=1 skip=1024 count=4 2>/dev/null | od -A n -t x1 | tr -d ' \n')
-    [ "$M" = "1020f5f2" ] && FSTYPE="f2fs"
-fi
-if [ -z "$FSTYPE" ]; then
-    # ext4 魔数: 0xEF53 @ 偏移 0x438
-    M=$(dd if="$ROOTFS_PART" bs=1 skip=1080 count=2 2>/dev/null | od -A n -t x1 | tr -d ' \n')
-    [ "$M" = "ef53" ] && FSTYPE="ext4"
-fi
-echo "expand-rootfs: fstype=$FSTYPE"
-
-# 解析磁盘和分区号
-case "$ROOTFS_PART" in
-    /dev/mmcblk*p*)     DISK="${ROOTFS_PART%p*}";  PART="${ROOTFS_PART##*p}" ;;
-    /dev/nvme*p*)       DISK="${ROOTFS_PART%p*}";  PART="${ROOTFS_PART##*p}" ;;
-    /dev/sd*|/dev/vd*)  DISK="${ROOTFS_PART%[0-9]*}"; PART="${ROOTFS_PART##*[!0-9]}" ;;
-    *) echo "expand-rootfs: 无法解析设备"; exit 0 ;;
-esac
-
-B=$(basename "$DISK")
-P=$(basename "$ROOTFS_PART")
-TOTAL=$(cat /sys/block/$B/size 2>/dev/null)
-START=$(cat /sys/block/$B/$P/start 2>/dev/null)
-PSIZE=$(cat /sys/block/$B/$P/size 2>/dev/null)
-NEED=$((TOTAL * 80 / 100 - START))
-
-echo "expand-rootfs: disk=$DISK total=$TOTAL start=$START psize=$PSIZE need=$NEED"
-
-# ① 扩分区表
-if [ "$NEED" -gt "$PSIZE" ]; then
-    echo "expand-rootfs: 扩分区 $PSIZE -> $NEED"
-    echo ",$NEED" | sfdisk -N "$PART" -q --no-reread "$DISK" 2>/dev/null
-    partx --update --nr "$PART" "$DISK" 2>/dev/null
-    blockdev --rereadpt "$DISK" 2>/dev/null
-fi
-
-# ② 刷新 loop 设备（overlay 可能用 loopback）
-for lp in /dev/loop0 /dev/loop1; do
-    [ -b "$lp" ] && losetup -c "$lp" 2>/dev/null
-done
-
-# ③ 扩文件系统（未挂载，安全）
-case "$FSTYPE" in
-    f2fs)
-        echo "expand-rootfs: resize.f2fs"
-        resize.f2fs "$ROOTFS_PART" 2>&1 | tail -3
-        ;;
-    ext4|ext3|ext2)
-        echo "expand-rootfs: resize2fs"
-        resize2fs "$ROOTFS_PART" 2>&1 | tail -3
-        ;;
-    *)
-        echo "expand-rootfs: 未知文件系统 $FSTYPE，跳过"
-        ;;
-esac
-
-echo "expand-rootfs: done"
+echo "45_expand: done"

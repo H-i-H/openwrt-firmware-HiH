@@ -1,0 +1,26 @@
+#!/bin/sh
+# 挂载后扩容：对 ext4 做在线 resize（squashfs 在这里扩不了，静默跳过）
+# 幂等：扩不了就跳过，不影响启动
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+
+for mnt in /overlay /; do
+    DEV=$(awk -v m="$mnt" '$2==m{print $1; exit}' /proc/mounts)
+    [ -n "$DEV" ] || continue
+
+    FSTYPE=$(awk -v d="$DEV" '$1==d{print $3; exit}' /proc/mounts)
+    [ "$FSTYPE" = "ext4" ] || continue
+
+    echo "80_expand: $DEV ($FSTYPE) on $mnt"
+
+    REAL_DEV="$DEV"
+    if echo "$DEV" | grep -q '^/dev/loop'; then
+        BACK=$(cat /sys/block/$(basename "$DEV")/loop/backing_file 2>/dev/null)
+        [ -n "$BACK" ] && REAL_DEV="/dev/$(basename "$BACK")"
+    fi
+
+    resize2fs "$REAL_DEV" 2>&1 | tail -3
+done
+
+echo "80_expand: done"
+df -h /overlay / 2>/dev/null
