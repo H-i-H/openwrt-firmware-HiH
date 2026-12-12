@@ -1,0 +1,8 @@
+# ===== 全设备共享的分区配置 =====
+# 内核分区：所有设备内核 8-20MB，64MB 给足余量
+CONFIG_TARGET_KERNEL_PARTSIZE=64
+# 根分区：squashfs ~180MB + overlay ~1850MB（首启扩容到磁盘 80%）
+# 只编 squashfs（扩容脚本对 ext4 无效）
+CONFIG_TARGET_ROOTFS_SQUASHFS=y
+# CONFIG_TARGET_ROOTFS_EXT4 is not set
+CONFIG_TARGET_ROOTFS_PARTSIZE=2048
