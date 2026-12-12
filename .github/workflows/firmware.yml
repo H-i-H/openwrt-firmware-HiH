@@ -165,14 +165,18 @@ jobs:
               fi
             done < "$GITHUB_WORKSPACE/firmware/$DEV/key-configs"
             while read -r s; do
-              if [ -n "$s" ]; then
-                if ! grep -qxF "$s" .config; then echo "配置行未落地: $s"; exit 1; fi
-              fi
+              case "$s" in
+                CONFIG_*|"# CONFIG_ is not set") ;;     # 检查
+                *) continue ;;                           # 跳过注释/空行
+              esac
+              if ! grep -qxF "$s" .config; then echo "配置行未落地: $s"; exit 1; fi
             done < "$GITHUB_WORKSPACE/firmware/common/config.head"
             while read -r s; do
-              if [ -n "$s" ]; then
-                if ! grep -qxF "$s" .config; then echo "配置行未落地: $s"; exit 1; fi
-              fi
+              case "$s" in
+                CONFIG_*|"# CONFIG_ is not set") ;;     # 检查
+                *) continue ;;                           # 跳过注释/空行
+              esac
+              if ! grep -qxF "$s" .config; then echo "配置行未落地: $s"; exit 1; fi
             done < "$GITHUB_WORKSPACE/firmware/$DEV/config.head"
             echo 检查通过（关键配置与配置行）
           fi
